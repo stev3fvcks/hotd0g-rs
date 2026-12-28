@@ -1,0 +1,52 @@
+[package]
+name = "hotd0g"
+version = "0.1.0"
+edition = "2021"
+description = "Clean Rust implementation of the hotd0g iOS sandbox-escape mechanisms for authorized security research"
+license = "MIT"
+authors = ["stev3fvcks"]
+repository = "https://github.com/stev3fvcks/hotd0g-rs"
+homepage = "https://github.com/stev3fvcks/hotd0g-rs"
+readme = "README.md"
+keywords = ["ios", "security-research", "sandbox", "bookmark", "rust"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+# Wire protocol / transport
+tokio = { version = "1", features = ["full"] }
+bytes = "1"
+async-trait = "0.1"
+clap = { version = "4", features = ["derive"] }
+
+# Plist handling (lockdown + bookmark data are plist-encoded)
+plist = "1"
+
+# Async helpers
+anyhow = "1"
+thiserror = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Hex / base64 for token + blob handling
+base64 = "0.22"
+hex = "0.4"
+
+# Serialisation of results
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# Exposes the in-process `siriactionsd` stand-in so the XPC transport can be
+# tested without a device install.
+mock = []
+
+[dev-dependencies]
+tokio-test = "0.4"
+
+[[bin]]
+name = "hotd0g"
+path = "src/main.rs"
+
+[lib]
+name = "hotd0g"
+path = "src/lib.rs"

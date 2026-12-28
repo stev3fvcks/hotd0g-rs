@@ -1,0 +1,19 @@
+# Rust build output
+/target/
+**/*.rs.bk
+
+# Local environment / credentials
+.env
+.env.*
+*.pem
+*.p12
+*.mobileprovision
+*.pair
+pair-record*
+
+# Editor / OS noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
