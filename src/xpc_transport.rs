@@ -409,27 +409,30 @@ impl XpcTransport {
 }
 
 /// Decode a `file://` URL into a filesystem path, percent-decoding as we go.
+///
+/// Decoding happens at the byte level and is decoded as UTF-8 at the end, so
+/// percent-encoded multi-byte paths (for example `%C3%A9`) survive intact.
+/// A malformed `%` escape is kept verbatim rather than dropped.
 fn path_from_url(url: &str) -> String {
     let rest = url
         .strip_prefix("file://")
         .or_else(|| url.strip_prefix("file:"))
         .unwrap_or(url);
-    let mut out = String::with_capacity(rest.len());
-    let mut bytes = rest.bytes();
-    while let Some(b) = bytes.next() {
-        if b != b'%' {
-            out.push(b as char);
-            continue;
+    let raw = rest.as_bytes();
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' && i + 2 < raw.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(raw[i + 1]), hex_val(raw[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
         }
-        let hi = bytes.next().and_then(hex_val);
-        let lo = bytes.next().and_then(hex_val);
-        match (hi, lo) {
-            (Some(hi), Some(lo)) => out.push((hi << 4 | lo) as char),
-            // A malformed escape is kept verbatim rather than dropped.
-            _ => out.push('%'),
-        }
+        out.push(raw[i]);
+        i += 1;
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// One hex digit.
@@ -444,12 +447,16 @@ fn hex_val(b: u8) -> Option<u8> {
 
 /// Render Unix permission bits as an `ls -l` style mode string.
 fn mode_string(mode: u32) -> String {
-    let kind = if mode & 0o040000 != 0 {
-        'd'
-    } else if mode & 0o120000 != 0 {
-        'l'
-    } else {
-        '-'
+    // Compare the whole file-type field: testing a single bit would misclassify
+    // block devices and other non-link types as symlinks.
+    let kind = match mode & 0o170000 {
+        0o040000 => 'd',
+        0o120000 => 'l',
+        0o020000 => 'c',
+        0o060000 => 'b',
+        0o010000 => 'p',
+        0o140000 => 's',
+        _ => '-',
     };
     let bit = |mask: u32, ch: char| if mode & mask != 0 { ch } else { '-' };
     let mut s = String::with_capacity(10);
@@ -464,6 +471,16 @@ fn mode_string(mode: u32) -> String {
         s.push(bit(x, 'x'));
     }
     s
+}
+
+/// Check effective access for `mode` (`R_OK` / `W_OK`) the way the kernel does.
+fn can_access(path: &Path, mode: libc::c_int) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `c_path` is a valid NUL-terminated C string for the duration of the call.
+    unsafe { libc::access(c_path.as_ptr(), mode) == 0 }
 }
 
 /// Synchronous probe of one path. Called inside `spawn_blocking`.
@@ -495,8 +512,8 @@ fn probe_sync(path: &Path) -> PathProbe {
         is_dir,
         // A stat succeeding means the extension reaches the path; access(2) is
         // the honest check for the bits the sandbox still enforces.
-        readable: std::fs::File::open(path).is_ok(),
-        writable: !meta.permissions().readonly(),
+        readable: can_access(path, libc::R_OK),
+        writable: can_access(path, libc::W_OK),
         listable: is_dir && entry_count.is_some(),
         entry_count,
         size: if is_dir { None } else { Some(meta.len()) },
@@ -598,5 +615,32 @@ impl Transport for XpcTransport {
         tokio::task::spawn_blocking(move || write_sync(&p, &owned))
             .await
             .map_err(|e| TransportError::Other(anyhow::anyhow!("join: {e}")))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_decoding_handles_utf8_and_malformed_escapes() {
+        assert_eq!(
+            path_from_url("file:///private/tmp/a%20b"),
+            "/private/tmp/a b"
+        );
+        assert_eq!(path_from_url("file:///tmp/caf%C3%A9"), "/tmp/caf\u{e9}");
+        assert_eq!(path_from_url("file:///tmp/100%"), "/tmp/100%");
+        assert_eq!(path_from_url("file:///tmp/%ZZ"), "/tmp/%ZZ");
+        assert_eq!(path_from_url("file:/private/tmp/x"), "/private/tmp/x");
+    }
+
+    #[test]
+    fn mode_string_classifies_file_types() {
+        assert!(mode_string(0o040755).starts_with('d'));
+        assert!(mode_string(0o100644).starts_with('-'));
+        assert!(mode_string(0o120777).starts_with('l'));
+        assert!(mode_string(0o060644).starts_with('b'));
+        assert!(mode_string(0o020644).starts_with('c'));
+        assert_eq!(mode_string(0o100640), "-rw-r-----");
     }
 }

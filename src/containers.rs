@@ -58,9 +58,10 @@ pub enum SurfaceKind {
     Other,
 }
 
-/// Known high-value apps and their expected local-storage layouts.
+/// Common research targets and their expected local-storage layouts.
 ///
-/// These are the bounty-paying apps we've confirmed installed on the iPhone.
+/// The list is a starting map for authorized testing, not a claim about any
+/// particular installed device.
 pub fn top_targets() -> Vec<AppSurface> {
     vec![
         AppSurface {

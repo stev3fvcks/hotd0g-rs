@@ -5,8 +5,8 @@
 //! `/iTunes_Control`) but NOT the app containers or user Library — those
 //! require the on-device escape (see [`crate::escape`]).
 //!
-//! This transport is the "fast lane" for bounty workflows: no app install,
-//! no provisioning profile, just the wireless pair record we already have.
+//! This transport is the "fast lane" for authorized testing: no app install,
+//! no provisioning profile, just a paired device already visible to usbmuxd.
 
 use async_trait::async_trait;
 use std::process::Stdio;
@@ -73,8 +73,27 @@ impl AfcTransport {
     }
 
     /// Whether a path is within the reachable AFC media domain.
+    ///
+    /// The check is lexical and deliberately strict: the path must be absolute,
+    /// free of `.`/`..` segments and NUL bytes, and either equal to a reachable
+    /// root or nested beneath it at a path-component boundary. This keeps
+    /// `/DCIMfoo` and `/DCIM/../private/var` out of the media-domain guard.
     pub fn is_reachable(&self, path: &str) -> bool {
-        self.reachable_roots.iter().any(|r| path.starts_with(r))
+        if !path.starts_with('/') || path.contains('\0') {
+            return false;
+        }
+        if path
+            .split('/')
+            .any(|component| component == "." || component == "..")
+        {
+            return false;
+        }
+        self.reachable_roots.iter().any(|root| {
+            path == root
+                || path
+                    .strip_prefix(root)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
     }
 
     /// Build a `pymobiledevice3 afc <args...> --udid <udid>` command.
@@ -207,12 +226,16 @@ impl Transport for AfcTransport {
         let temp_path = temp_transfer_path("read");
         let temp_str = temp_path.to_string_lossy().to_string();
 
-        self.pull_file(path, &temp_str).await?;
-
-        let all = tokio::fs::read(&temp_path).await.map_err(|e| {
-            TransportError::Other(anyhow::anyhow!("failed to read pulled file: {e}"))
-        })?;
+        let pulled = async {
+            self.pull_file(path, &temp_str).await?;
+            tokio::fs::read(&temp_path).await.map_err(|e| {
+                TransportError::Other(anyhow::anyhow!("failed to read pulled file: {e}"))
+            })
+        }
+        .await;
+        // Always remove the staging file, whether the pull/read succeeded or not.
         let _ = tokio::fs::remove_file(&temp_path).await;
+        let all = pulled?;
 
         let start = (offset as usize).min(all.len());
         let end = start.saturating_add(max_bytes as usize).min(all.len());
@@ -229,11 +252,32 @@ impl Transport for AfcTransport {
         let temp_path = temp_transfer_path("write");
         let temp_str = temp_path.to_string_lossy().to_string();
 
-        tokio::fs::write(&temp_path, data).await.map_err(|e| {
-            TransportError::Other(anyhow::anyhow!("failed to write temp file: {e}"))
-        })?;
+        let write_result = async {
+            let mut options = tokio::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            options.mode(0o600);
+            let mut file = options.open(&temp_path).await.map_err(|e| {
+                TransportError::Other(anyhow::anyhow!("failed to create temp file: {e}"))
+            })?;
+            tokio::io::AsyncWriteExt::write_all(&mut file, data)
+                .await
+                .map_err(|e| {
+                    TransportError::Other(anyhow::anyhow!("failed to write temp file: {e}"))
+                })?;
+            tokio::io::AsyncWriteExt::flush(&mut file)
+                .await
+                .map_err(|e| {
+                    TransportError::Other(anyhow::anyhow!("failed to flush temp file: {e}"))
+                })?;
+            Ok::<(), TransportError>(())
+        }
+        .await;
 
-        let result = self.push_file(&temp_str, path).await;
+        let result = match write_result {
+            Ok(()) => self.push_file(&temp_str, path).await,
+            Err(e) => Err(e),
+        };
         let _ = tokio::fs::remove_file(&temp_path).await;
         result
     }
@@ -250,7 +294,13 @@ mod tests {
         assert_eq!(transport.ip, "192.0.2.10");
         assert!(transport.is_reachable("/DCIM"));
         assert!(transport.is_reachable("/DCIM/100APPLE"));
+        assert!(transport.is_reachable("/Downloads"));
+        assert!(!transport.is_reachable("/Download"));
         assert!(!transport.is_reachable("/private/var"));
+        assert!(!transport.is_reachable("/DCIMfoo"));
+        assert!(!transport.is_reachable("/DCIM/../private/var"));
+        assert!(!transport.is_reachable("DCIM/100APPLE"));
+        assert!(!transport.is_reachable("/DCIM\0/100APPLE"));
     }
 
     #[tokio::test]

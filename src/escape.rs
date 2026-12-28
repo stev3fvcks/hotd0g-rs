@@ -7,13 +7,12 @@
 //! * [`EscapeRoute::Fid`] — LocalStorage `fid=<inode>` namespace, covering
 //!   paths the sandbox hides (and therefore cannot be bookmarked by path).
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::bookmark::{Bookmark, FileProviderId, FP_ID_KEY};
 use crate::fileprovider::Provider;
 use crate::transport::Transport;
-use anyhow::bail;
 
 /// Which escape route to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

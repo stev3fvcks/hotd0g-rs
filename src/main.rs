@@ -1,4 +1,4 @@
-//! hotd0g — CLI for bounty-pentest workflows.
+//! hotd0g — CLI for authorized iOS sandbox-escape research.
 //!
 //! Usage:
 //!   hotd0g probe <udid> <ip>          # probe reachable AFC roots
@@ -15,8 +15,11 @@ use hotd0g::harvest::{assess_protection, standard_targets};
 use hotd0g::transport::Transport;
 
 #[derive(Parser)]
-#[command(name = "hotd0g")]
-#[command(about = "iOS sandbox-escape mechanisms for bounty-pentest workflows")]
+#[command(
+    name = "hotd0g",
+    version,
+    about = "iOS sandbox-escape research tooling for authorized testing"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -37,6 +40,9 @@ enum Command {
         udid: String,
         /// Device IP address.
         ip: String,
+        /// Whether the target device has a passcode.
+        #[arg(long)]
+        password_protected: bool,
     },
     /// Run the escape to an item path via the Photos route.
     Escape {
@@ -47,7 +53,7 @@ enum Command {
         /// Item path (traversal relative to Photos tree).
         item: String,
     },
-    /// Map top bounty-target apps and their local-storage surfaces.
+    /// Map common app-container targets and their local-storage surfaces.
     Map,
     /// Show the enumeration commands for a specific app bundle id.
     Enumerate {
@@ -67,17 +73,22 @@ async fn main() -> Result<()> {
             for root in &t.reachable_roots {
                 let probe = t.probe_path(root).await;
                 match probe {
-                    Ok(p) => println!(
-                        "  [OK]   {root} (dir={}, entries={:?})",
+                    Ok(p) if p.exists => println!(
+                        "  [OK]      {root} (dir={}, entries={:?})",
                         p.is_dir, p.entry_count
                     ),
-                    Err(e) => println!("  [FAIL] {root}: {e}"),
+                    Ok(_) => println!("  [MISSING] {root}"),
+                    Err(e) => println!("  [FAIL]    {root}: {e}"),
                 }
             }
         }
-        Command::Harvest { udid, ip } => {
+        Command::Harvest {
+            udid,
+            ip,
+            password_protected,
+        } => {
             println!("Harvest targets for {udid} @ {ip}:\n");
-            let assessment = assess_protection(false); // iPhone 16 has PasswordProtected=false
+            let assessment = assess_protection(password_protected);
             println!("Protection: {}\n", assessment.explanation);
             for target in standard_targets() {
                 println!("  {} ({})", target.name, target.path_pattern);
@@ -95,15 +106,16 @@ async fn main() -> Result<()> {
             println!("  Checking if {item} is within the AFC media domain...");
             let probe = t.probe_path(&item).await;
             match probe {
-                Ok(p) => println!(
+                Ok(p) if p.exists => println!(
                     "  [REACHABLE] {item}: dir={}, entries={:?}",
                     p.is_dir, p.entry_count
                 ),
+                Ok(_) => println!("  [MISSING] {item}: within AFC media domain but absent"),
                 Err(e) => println!("  [NEEDS ESCAPE] {item}: {e}"),
             }
         }
         Command::Map => {
-            println!("Top bounty-target apps (installed on iPhone 16):\n");
+            println!("Common app-container targets:\n");
             for app in top_targets() {
                 println!("  {} ({})", app.name, app.bundle_id);
                 for s in &app.surfaces {
