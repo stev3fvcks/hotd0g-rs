@@ -1,0 +1,37 @@
+[package]
+name = "hotd0g"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+description = "Clean Rust implementation of the hotd0g iOS sandbox-escape mechanisms for authorized security research"
+license = "MIT"
+authors = ["stev3fvcks"]
+repository = "https://github.com/stev3fvcks/hotd0g-rs"
+readme = "README.md"
+keywords = ["ios", "security-research", "sandbox", "bookmark", "rust"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "fs", "time", "io-util"] }
+async-trait = "0.1"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+thiserror = "1"
+serde = { version = "1", features = ["derive"] }
+libc = "0.2"
+
+[features]
+# Exposes the in-process `siriactionsd` stand-in so the XPC transport can be
+# tested without a device install.
+mock = []
+
+[dev-dependencies]
+serde_json = "1"
+
+[[bin]]
+name = "hotd0g"
+path = "src/main.rs"
+
+[lib]
+name = "hotd0g"
+path = "src/lib.rs"
