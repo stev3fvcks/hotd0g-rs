@@ -1,12 +1,17 @@
 # hotd0g-rs
 
+[![CI](https://github.com/stev3fvcks/hotd0g-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/stev3fvcks/hotd0g-rs/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/rust-1.87%2B-orange.svg)](https://www.rust-lang.org)
+
 Clean, production-ready Rust implementation of the **hotd0g iOS sandbox-escape
 mechanisms**, built for authorized security research and bounty-pentest
 workflows.
 
 > **Authorized use only.** Use this software only on devices you own or have
 > explicit written permission to test. You are responsible for complying with
-> applicable laws, platform terms, and disclosure rules.
+> applicable laws, platform terms, and disclosure rules. See
+> [SECURITY.md](SECURITY.md).
 
 ## The mechanism (what we're implementing)
 
@@ -58,7 +63,7 @@ so the [`Transport`](src/transport.rs) trait lets the same logic drive either:
 
 ### Path A — wireless AFC (fast lane, works today)
 
-No app install, no provisioning profile. Uses the existing pair record over
+No app install, no provisioning profile. Uses an existing pair record over
 usbmuxd/TCP. Reaches the **media domain only**:
 
 ```
@@ -97,15 +102,23 @@ is likely using `CompleteUntilFirstUserAuthentication` or weaker → **readable*
 
 **Not harvestable:** Keychain (excluded), TCC, live Health.
 
-## Build and test
+## Requirements
+
+- Rust **1.87+** (edition 2021, Unix platform)
+- [`pymobiledevice3`](https://github.com/doronz88/pymobiledevice3) on `PATH` for
+  live wireless AFC commands
+- A paired iOS device visible to `usbmuxd` for live integration tests
+
+## Build, test, and install
 
 ```sh
 cargo build --release
 cargo test --features mock
+cargo install --path .
 ```
 
-Live AFC integration tests require a paired device visible to usbmuxd and are
-configured through the environment:
+Live AFC integration tests are opt-in and never fail when no device is
+configured:
 
 ```sh
 HOTD0G_TEST_UDID=<device-udid> \
@@ -116,6 +129,16 @@ cargo test --test afc_integration -- --test-threads=1
 Without those variables the live tests skip with a clear message; the offline
 test suite still runs.
 
+The quality gate used by CI is:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --locked -- --test-threads=1
+cargo test --locked --features mock -- --test-threads=1
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
+```
+
 ## Usage
 
 ```sh
@@ -123,11 +146,20 @@ test suite still runs.
 hotd0g probe <udid> <ip>
 
 # List harvest targets + protection assessment
-hotd0g harvest <udid> <ip>
+hotd0g harvest <udid> <ip> [--password-protected]
 
 # Run the escape to an item path
 hotd0g escape <udid> <ip> "<item>"
+
+# Map common app-container targets
+hotd0g map
+
+# Show enumeration commands for one bundle id
+hotd0g enumerate <bundle-id>
 ```
+
+`hotd0g --help` lists all subcommands; `hotd0g <command> --help` lists
+per-command flags.
 
 ## Library usage
 
@@ -158,14 +190,15 @@ is the escalation path that turns a file-read bug into a bounty-worthy finding.
 
 ## Status
 
-- ✅ Bookmark parsing + forge (rebuild_with_key) — tested
+- ✅ Bookmark parsing + forge (rebuild_with_key) — tested against real Apple bytes
 - ✅ FileProvider identifier model — tested
 - ✅ Escape routes (Photos traversal, LocalStorage fid) — modeled
 - ✅ Transport trait (wireless AFC + on-device XPC backends)
 - ✅ Harvest target model + data-protection assessment — tested
-- ✅ CLI (probe / harvest / escape)
-- ⏳ Wireless AFC transport — interface ready, needs full pymobiledevice3 bridge
-- ⏳ On-device XPC transport — needs an on-device app runner
+- ✅ CLI (`probe` / `harvest` / `escape` / `map` / `enumerate`)
+- ✅ Wireless AFC transport — implemented over `pymobiledevice3`, live tests opt-in
+- 🚧 On-device XPC transport — wire model + in-process mock tested; real Mach
+  channel and on-device app runner are still needed for a device run
 
 ## Reference
 
@@ -190,14 +223,15 @@ against Apple rather than against itself:
 
 What is **not** verified here:
 
-* `fp:` FileProvider identifier resolution. macOS on this host resolves no
-  `fp:` identifier at all, for any provider, so the confused-deputy question
-  (does key `0x2070` override the bookmark's own path in `0x1004`?) is
-  unvalidatable locally. It needs an iOS device or `siriactionsd` itself.
+* `fp:` FileProvider identifier resolution. macOS on a development host
+  resolves no `fp:` identifier at all, for any provider, so the
+  confused-deputy question (does key `0x2070` override the bookmark's own path
+  in `0x1004`?) needs an iOS device or `siriactionsd` itself.
 * The live AFC path. `tests/afc_integration.rs` skips when no device is
   configured or the device is off the host's network instead of failing, so a
   red suite always means a real regression.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) for
+development guidelines and [SECURITY.md](SECURITY.md) for reporting and scope.
